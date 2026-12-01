@@ -15,3 +15,34 @@
 //   5. Contention reduction: virtual loss, try_lock, relaxed atomics, 64-byte-aligned per-thread counters
 
 #pragma once
+#include <vector>
+
+struct Node
+{
+	Node(int id) : _id(id) {}
+
+	int _id;
+};
+
+class Tree
+{
+public:
+	Tree() = default;
+
+	void Update();
+
+	float CalculateUCB1();
+	int Update_W_N();
+
+	Node AddNode();
+
+private:
+	void ExploreTree();
+	void SecondStep();
+	void SimulateGame();
+	void Backpropagation();
+
+	Node _s0, _s1, _s2, _s3;
+	int _W, _N;
+	std::vector<int> _childrens;
+};
