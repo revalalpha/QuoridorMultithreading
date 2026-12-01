@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="Quoridor/Quoridor.vcxproj" />
+  <Project Path="Quoridor/Quoridor.vcxproj" Id="e76fb267-16c2-4b3d-8654-e7b03b640778" />
 </Solution>
