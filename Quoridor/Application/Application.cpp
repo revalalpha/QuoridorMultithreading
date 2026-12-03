@@ -1,0 +1,1 @@
+//The main gonna run this application.cpp file, which is the entry point of the application. It will initialize the game and start the main loop.
