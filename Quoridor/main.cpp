@@ -1,6 +1,8 @@
 #include <iostream>
+#include "Application/application.h"
 
 int main()
 {
-    std::cout << "Hello World!\n";
+	application::runAllTests();
+	application::runDemo();
 }
