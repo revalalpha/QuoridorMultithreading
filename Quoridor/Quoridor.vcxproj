@@ -139,7 +139,14 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="Quoridor.cpp" />
+    <ClCompile Include="MCTS\mcts.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="Rules\quoridor.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="MCTS\mcts.h" />
+    <ClInclude Include="Rules\quoridor.h" />
+    <ClInclude Include="Tools\tools.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
