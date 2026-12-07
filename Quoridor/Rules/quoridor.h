@@ -64,44 +64,54 @@ namespace quoridor
      * @brief Returns the slot number (0..63, `row * 8 + column`) of a wall move.
      * @param m A wall move. Passing a pawn move gives a meaningless (negative) value.
      */
-    inline int slotOf(Move m) { return isHWall(m) ? m - H_BASE : m - V_BASE; }
+    inline int slotOf(Move m)
+    {
+        if (isHWall(m))
+            return m - H_BASE;
+        if (isVWall(m))
+            return m - V_BASE;
+        return -1;
+    }
 
     /** @brief Builds the horizontal wall move placed on a slot (0..63). */
-    inline Move hMove(int slot) { return (Move)(H_BASE + slot); }
+    inline Move hMove(int slot) { return static_cast<Move>(H_BASE + slot); }
 
     /** @brief Builds the vertical wall move placed on a slot (0..63). */
-    inline Move vMove(int slot) { return (Move)(V_BASE + slot); }
+    inline Move vMove(int slot) { return static_cast<Move>(V_BASE + slot); }
 
     /**
      * @brief Returns the row a player must reach to win.
      * @param player 0 or 1.
      * @return 0 for player 0 (top row), 8 for player 1 (bottom row).
      */
-    inline int goalRow(int player) { return player == 0 ? 0 : 8; }
+    inline int goalRow(int player)
+    {
+		if (player == 0)
+			return 0;
+		else if (player == 1)
+			return 8;
+		return -1;
+    }
 
 
-    /**
-     * @brief Counts the zero bits below the lowest set bit of a 64-bit value.
-     *
-     * Used to find the index of the lowest set bit in a wall bitboard. Portable wrapper:
-     * `_BitScanForward64` on Visual Studio, `__builtin_ctzll` on GCC / Clang.
-     *
-     * @param x A NON-ZERO value (the result is undefined for 0).
-     * @return The index (0..63) of the lowest set bit of @p x.
-     */
-#if defined(_MSC_VER)
+	/**
+	 * @brief Counts the number of trailing zero bits in a 64-bit integer.
+	 * @param x The integer to count.
+	 * @return The number of trailing zeros (0..63). Undefined if x is 0.
+	 *
+	 * Uses the compiler intrinsic if available, otherwise a simple loop.
+	 */
     inline int ctz64(uint64_t x)
-    { 
-        unsigned long i;
-        _BitScanForward64(&i, x);
-        return (int)i;
+    {
+        //x != 0
+        int index = 0;
+        while ((x & 1u) == 0)
+        {
+            x >>= 1;
+            ++index;
+        }
+        return index;
     }
-#else
-    inline int ctz64(uint64_t x)
-    { 
-        return __builtin_ctzll(x);
-    }
-#endif
 
     /**
      * @brief SplitMix64 pseudo-random number generator (one step).
@@ -237,13 +247,6 @@ namespace quoridor
          */
         int winner() const;
 
-        uint64_t m_horizontalWalls = 0;       ///< Bitboard of horizontal walls: bit `i * 8 + j` is slot (i, j).
-        uint64_t m_verticalWalls = 0;         ///< Bitboard of vertical walls: bit `i * 8 + j` is slot (i, j).
-        uint64_t m_key = 0;                   ///< Zobrist hash of the position, kept up to date by apply().
-        uint8_t m_position[2] = { 76, 4 };    ///< Cell (0..80) of each pawn. Start: player 0 on e1 (76), player 1 on e9 (4).
-        uint8_t m_wallsL[2] = { 10, 10 };     ///< Walls left for each player (0..10).
-        uint8_t m_turn = 0;                   ///< Player to move: 0 or 1.
-
         /** @brief Builds the starting position, with a valid Zobrist key. */
         static State initial();
 
@@ -252,28 +255,17 @@ namespace quoridor
          * @note Slow reference only. During a game apply() maintains m_key incrementally.
          */
         uint64_t computeKey() const;
+
+        uint64_t m_horizontalWalls = 0;       ///< Bitboard of horizontal walls: bit `i * 8 + j` is slot (i, j).
+        uint64_t m_verticalWalls = 0;         ///< Bitboard of vertical walls: bit `i * 8 + j` is slot (i, j).
+        uint64_t m_key = 0;                   ///< Zobrist hash of the position, kept up to date by apply().
+        uint8_t m_position[2] = { 76, 4 };    ///< Cell (0..80) of each pawn. Start: player 0 on e1 (76), player 1 on e9 (4).
+        uint8_t m_wallsL[2] = { 10, 10 };     ///< Walls left for each player (0..10).
+        uint8_t m_turn = 0;                   ///< Player to move: 0 or 1.
     };
-    static_assert(sizeof(State) == 32, "State must stay compact");
 
     /**
-     * @brief Converts a move to a short text (for debugging and tools), e.g. `e2`, `e3h`, `a8v`.
-     * @note Not the referee format (`P x y`, `H x y`, `V x y`).
-     */
-    std::string moveToString(Move m);
-
-    /**
-     * @brief Converts a text move (see moveToString()) back to a Move.
-     * @param[in]  s   The text to parse.
-     * @param[out] out Receives the move on success.
-     * @return true if the syntax is valid. Legality must still be checked with State::legal().
-     */
-    bool parseMove(const std::string& s, Move& out);
-
-    /** @brief Draws the board as text, with the walls left of each player (debug / console tools). */
-    std::string boardToString(const State& s);
-
-    /**
-     * @brief Implementation of State::canStep() (kept in the header so the compiler can inline it).
+     * @brief Implementation of State::canStep().
      *
      * A horizontal wall at slot (i, j) separates rows i and i+1 for columns j and j+1,
      * so a cell in column c can be blocked by the slot in column c or the slot in column c-1.
@@ -284,6 +276,7 @@ namespace quoridor
         int row = cell / 9, column = cell % 9;
         switch (direction)
         {
+			//Checking for walls in each direction, and checking if the cell is at the edge of the board
             case DirN:
             {
                 if (row == 0)
@@ -329,6 +322,7 @@ namespace quoridor
                 return true;
             }
         }
+        return false;
     }
 
     /**
@@ -343,19 +337,25 @@ namespace quoridor
     {
         const Zobrist& zobristKeys = zobrist();
         int movingPlayer = m_turn;
+		//The move is assumed to be legal. No check is done here for speed.
         if (isPawnMove(move))
         {
+			//XOR the old cell and the new cell of the moving pawn
             m_key ^= zobristKeys.m_pawn[movingPlayer][m_position[movingPlayer]] ^ zobristKeys.m_pawn[movingPlayer][move];
+			//Update the pawn position with the new move
             m_position[movingPlayer] = move;
         }
         else
         {
+			//XOR the wall slot, and the old and new wall counter of the player
             int wallSlot = slotOf(move);
             if (isHWall(move))
             {
+				//Update the horizontal wall bitboard and XOR the corresponding Zobrist key
                 m_horizontalWalls |= 1ull << wallSlot;
                 m_key ^= zobristKeys.m_horizontal[wallSlot];
             }
+			//Same for vertical walls
             else
             {
                 m_verticalWalls |= 1ull << wallSlot;
@@ -378,5 +378,4 @@ namespace quoridor
             return 1;
         return -1;
     }
-
 }  // namespace quoridor

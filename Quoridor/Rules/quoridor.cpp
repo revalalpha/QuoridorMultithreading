@@ -49,12 +49,13 @@ namespace quoridor
      */
     uint64_t State::computeKey() const
     {
+		//The Zobrist keys are precomputed random numbers, one for each fact about a position.
         const Zobrist& zobristKeys = zobrist();
         uint64_t computedKey = zobristKeys.m_pawn[0][m_position[0]] ^ zobristKeys.m_pawn[1][m_position[1]]
             ^ zobristKeys.m_wallsLeft[0][m_wallsL[0]] ^ zobristKeys.m_wallsLeft[1][m_wallsL[1]];
 
-        // Walk through every set bit of the wall bitboards (lowest bit first).
-        // `remaining &= remaining - 1` clears the lowest set bit at each iteration.
+        //Walk through every set bit of the wall bitboards (lowest bit first).
+        //`remaining &= remaining - 1` clears the lowest set bit at each iteration.
         for (uint64_t remainingWalls = m_horizontalWalls; remainingWalls; remainingWalls &= remainingWalls - 1)
             computedKey ^= zobristKeys.m_horizontal[ctz64(remainingWalls)];
         for (uint64_t remainingWalls = m_verticalWalls; remainingWalls; remainingWalls &= remainingWalls - 1)
@@ -92,23 +93,33 @@ namespace quoridor
                 continue;
             int targetCell = currentPlayerCell + DELTA[direction];
 
-            if (targetCell != opponentCell)  // plain step: the target cell is free
+            if (targetCell != opponentCell)  //plain step: the target cell is free
             {
-                outMoves[moveCount++] = (Move)targetCell;
+                outMoves[moveCount++] = static_cast<Move>(targetCell);
                 continue;
             }
-            if (canStep(opponentCell, direction))  // straight jump over the opponent
+            if (canStep(opponentCell, direction))  //straight jump over the opponent
             {
-                outMoves[moveCount++] = (Move)(opponentCell + DELTA[direction]);
+                outMoves[moveCount++] = static_cast<Move>(opponentCell + DELTA[direction]);
             }
-            else  // blocked behind the opponent: diagonal jumps to its left/right (or up/down)
+            else  //blocked behind the opponent: diagonal jumps to its left/right (or up/down)
             {
-                int sideDirectionA = direction < 2 ? DirW : DirN;
-                int sideDirectionB = direction < 2 ? DirE : DirS;
+                int sideDirectionA;
+                int sideDirectionB;
+                if (direction < 2)
+                {
+                    sideDirectionA = DirW;
+                    sideDirectionB = DirE;
+                }
+                else
+                {
+                    sideDirectionA = DirN;
+                    sideDirectionB = DirS;
+                }
                 if (canStep(opponentCell, sideDirectionA))
-                    outMoves[moveCount++] = (Move)(opponentCell + DELTA[sideDirectionA]);
+                    outMoves[moveCount++] = static_cast<Move>(opponentCell + DELTA[sideDirectionA]);
                 if (canStep(opponentCell, sideDirectionB))
-                    outMoves[moveCount++] = (Move)(opponentCell + DELTA[sideDirectionB]);
+                    outMoves[moveCount++] = static_cast<Move>(opponentCell + DELTA[sideDirectionB]);
             }
         }
         return moveCount;
@@ -143,6 +154,7 @@ namespace quoridor
         uint64_t visitedCells0To63 = 0;   // one bit per visited cell, cells 0..63
         uint64_t visitedCells64To80 = 0;  // one bit per visited cell, cells 64..80
         if (startCell < 64)
+			//1ull is a unsigned long long literal, so the shift is done on 64 bits and does not overflow
             visitedCells0To63 |= 1ull << startCell;
         else
             visitedCells64To80 |= 1ull << (startCell - 64);
@@ -243,11 +255,12 @@ namespace quoridor
         int wallSlot = slotOf(wallMove);
         int slotRow = wallSlot >> 3;
         int slotColumn = wallSlot & 7;
+		//check if a wall is present at a given slot in a bitboard
         auto isBitSet = [](uint64_t walls, int row, int column)
             { 
                 return (walls >> (row * 8 + column)) & 1;
             };
-
+		//check if the slot is already occupied by a wall of the same orientation, or if it crosses a wall of the other orientation
         if (isHWall(wallMove))
         {
             if (isBitSet(m_horizontalWalls, slotRow, slotColumn) || isBitSet(m_verticalWalls, slotRow, slotColumn))
@@ -257,6 +270,7 @@ namespace quoridor
             if (slotColumn < 7 && isBitSet(m_horizontalWalls, slotRow, slotColumn + 1))
                 return false;                 // overlaps on the right
         }
+		//same for vertical walls, with rows and columns swapped
         else
         {
             if (isBitSet(m_verticalWalls, slotRow, slotColumn) || isBitSet(m_horizontalWalls, slotRow, slotColumn))
@@ -288,8 +302,10 @@ namespace quoridor
      */
     bool State::wallLegal(Move wallMove) const
     {
+		//The move is assumed to be a wall move (81..208)
         if (isPawnMove(wallMove) || wallMove > 208)
             return false;
+		//The player to move must have at least one wall left, and the placement must be geometrically free
         if (m_wallsL[m_turn] == 0 || !wallFree(wallMove))
             return false;
         State stateWithWall = *this;
@@ -298,6 +314,7 @@ namespace quoridor
         else
             stateWithWall.m_verticalWalls |= 1ull << slotOf(wallMove);
 
+		//Check that both players still have a path to their goal row after placing the wall
         return stateWithWall.shortest(m_position[0], goalRow(0)) >= 0 && stateWithWall.shortest(m_position[1], goalRow(1)) >= 0;
     }
 
@@ -317,130 +334,15 @@ namespace quoridor
     {
         if (move > 208)
             return false;
+        //A wall move is checked with wallLegal()
         if (!isPawnMove(move))
             return wallLegal(move);
         Move legalPawnDestinations[5];
         int destinationCount = pawnMoves(legalPawnDestinations);
+        //A pawn move is legal only if its destination appears in the list given by pawnMoves()
         for (int i = 0; i < destinationCount; ++i)
             if (legalPawnDestinations[i] == move)
                 return true;
         return false;
-    }
-
-    /**
-     * @brief Converts a move to a short human-readable text (for debugging and tools).
-     *
-     * Notation:
-     *  - pawn move: column letter `a`..`i` then rank `1`..`9`, rank 1 being the bottom row. Example: `e2`.
-     *  - wall: column letter `a`..`h` of its slot, the LOWER of the two ranks it lies between (`1`..`8`),
-     *    then `h` (horizontal) or `v` (vertical). Examples: `e3h`, `a8v`.
-     *
-     * @param move The move to convert.
-     * @return The text form of the move.
-     *
-     * @note This is NOT the format used with the referee (which uses `P x y`, `H x y`, `V x y`).
-     */
-    std::string moveToString(Move move)
-    {
-        std::string text;
-        if (isPawnMove(move))
-        {
-            text += (char)('a' + move % 9);
-            text += (char)('1' + (8 - move / 9));
-        }
-        else
-        {
-            int wallSlot = slotOf(move);
-            int slotRow = wallSlot >> 3;
-            int slotColumn = wallSlot & 7;
-            text += (char)('a' + slotColumn);
-            text += (char)('0' + (8 - slotRow));
-            text += isHWall(move) ? 'h' : 'v';
-        }
-        return text;
-    }
-
-
-    /**
-     * @brief Converts a text move (see moveToString() for the notation) back to a Move.
-     *
-     * @param[in]  text    The text to parse, for example `e2`, `e3h` or `a8v`.
-     * @param[out] outMove Receives the move when parsing succeeds; untouched otherwise.
-     * @return true if @p text is well formed, false otherwise.
-     *
-     * @warning Only the SYNTAX is checked (valid letters, ranks in range). Whether the move is allowed
-     *          in the current position must still be checked with State::legal().
-     */
-    bool parseMove(const std::string& text, Move& outMove)
-    {
-        if (text.size() < 2 || text[0] < 'a' || text[0] > 'i' || text[1] < '1' || text[1] > '9')
-            return false;
-        int column = text[0] - 'a';
-        int rank = text[1] - '0';
-        if (text.size() == 2)
-        {
-            outMove = (Move)((9 - rank) * 9 + column);
-            return true;
-        }
-        // walls only exist on the 8x8 slot grid
-        if (text.size() != 3 || column > 7 || rank > 8)
-            return false;
-        int slotRow = 8 - rank;
-
-        if (text[2] == 'h')
-        {
-            outMove = hMove(slotRow * 8 + column);
-            return true;
-        }
-        if (text[2] == 'v')
-        {
-            outMove = vMove(slotRow * 8 + column);
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * @brief Draws the board as text (for debugging and the console tools).
-     *
-     * Legend: `X` = player 0, `O` = player 1, `.` = empty cell,
-     * `|` = vertical wall between two cells, `-` = horizontal wall below a cell.
-     * Columns are labelled `a`..`i` and ranks `1`..`9` (rank 1 at the bottom).
-     * The number of walls left of each player is printed under the board.
-     *
-     * @param state The state to draw.
-     * @return A multi-line string ready to print.
-     */
-    std::string boardToString(const State& state)
-    {
-        std::string board = "    a b c d e f g h i\n";
-        for (int row = 0; row < 9; ++row)
-        {
-            board += ' ';
-            board += (char)('0' + 9 - row);
-            board += "  ";
-
-            for (int column = 0; column < 9; ++column)
-            {
-
-                int cell = row * 9 + column;
-                board += (state.m_position[0] == cell) ? 'X' : (state.m_position[1] == cell) ? 'O' : '.';
-                if (column < 8)
-                    board += state.canStep(cell, DirE) ? ' ' : '|';
-            }
-            board += '\n';
-            if (row < 8) {
-                board += "    ";
-                for (int column = 0; column < 9; ++column)
-                {
-                    board += state.canStep(row * 9 + column, DirS) ? ' ' : '-';
-                    if (column < 8)
-                        board += ' ';
-                }
-                board += '\n';
-            }
-        }
-        board += "X (player 0) walls: " + std::to_string(state.m_wallsL[0]) + "   O (player 1) walls: " + std::to_string(state.m_wallsL[1]) + "\n";
-        return board;
     }
 }  // namespace quoridor

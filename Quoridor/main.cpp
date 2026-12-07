@@ -4,5 +4,4 @@
 int main()
 {
 	application::runAllTests();
-	application::runDemo();
 }
