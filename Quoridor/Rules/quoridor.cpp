@@ -147,10 +147,10 @@ namespace quoridor
     {
         if (startCell / 9 == goalRow)
             return 0;
-        uint8_t bfsQueue[81];             // cells waiting to be explored, in discovery order
-        uint8_t stepsFromStart[81];       // distance of each discovered cell from startCell
-        int queueHead = 0;                // next cell to explore
-        int queueTail = 0;                // next free slot in the queue
+        std::array<uint8_t, 81> bfsQueue;             // cells waiting to be explored, in discovery order
+        std::array<uint8_t, 81> stepsFromStart;       // distance of each discovered cell from startCell
+        int queueHead = 0;                            // next cell to explore
+        int queueTail = 0;                            // next free slot in the queue
         uint64_t visitedCells0To63 = 0;   // one bit per visited cell, cells 0..63
         uint64_t visitedCells64To80 = 0;  // one bit per visited cell, cells 64..80
         if (startCell < 64)

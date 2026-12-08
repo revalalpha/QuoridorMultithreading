@@ -26,6 +26,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <array>
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -158,11 +159,11 @@ namespace quoridor
             m_turn = splitmix64(s);
         }
 
-        uint64_t m_pawn[2][81];       ///< [player][cell]: the pawn of that player is on that cell.
-        uint64_t m_horizontal[64];    ///< [slot]: a horizontal wall is on that slot.
-        uint64_t m_vertical[64];      ///< [slot]: a vertical wall is on that slot.
-        uint64_t m_wallsLeft[2][11];  ///< [player][count]: that player has `count` walls left (0..10).
-        uint64_t m_turn;              ///< XOR-ed in when player 1 is to move.
+        std::array<std::array<uint64_t, 81>, 2> m_pawn;       ///< [player][cell]: the pawn of that player is on that cell.
+        std::array<uint64_t, 64> m_horizontal;                ///< [slot]: a horizontal wall is on that slot.
+        std::array<uint64_t, 64> m_vertical;                  ///< [slot]: a vertical wall is on that slot.
+        std::array<std::array<uint64_t, 11>, 2> m_wallsLeft;  ///< [player][count]: that player has `count` walls left (0..10).
+        uint64_t m_turn;                                      ///< XOR-ed in when player 1 is to move.
     };
 
     /**
@@ -256,12 +257,12 @@ namespace quoridor
          */
         uint64_t computeKey() const;
 
-        uint64_t m_horizontalWalls = 0;       ///< Bitboard of horizontal walls: bit `i * 8 + j` is slot (i, j).
-        uint64_t m_verticalWalls = 0;         ///< Bitboard of vertical walls: bit `i * 8 + j` is slot (i, j).
-        uint64_t m_key = 0;                   ///< Zobrist hash of the position, kept up to date by apply().
-        uint8_t m_position[2] = { 76, 4 };    ///< Cell (0..80) of each pawn. Start: player 0 on e1 (76), player 1 on e9 (4).
-        uint8_t m_wallsL[2] = { 10, 10 };     ///< Walls left for each player (0..10).
-        uint8_t m_turn = 0;                   ///< Player to move: 0 or 1.
+        uint64_t m_horizontalWalls = 0;                   ///< Bitboard of horizontal walls: bit `i * 8 + j` is slot (i, j).
+        uint64_t m_verticalWalls = 0;                     ///< Bitboard of vertical walls: bit `i * 8 + j` is slot (i, j).
+        uint64_t m_key = 0;                               ///< Zobrist hash of the position, kept up to date by apply().
+        std::array<uint8_t, 2> m_position = { 76, 4 };    ///< Cell (0..80) of each pawn. Start: player 0 on e1 (76), player 1 on e9 (4).
+        std::array<uint8_t, 2> m_wallsL = { 10, 10 };     ///< Walls left for each player (0..10).
+        uint8_t m_turn = 0;                               ///< Player to move: 0 or 1.
     };
 
     /**
