@@ -26,6 +26,30 @@
 #include <algorithm>
 
 #include "../Rules/quoridor.h"
+#ifndef MCTS_C
+#define MCTS_C 1.414            // UCB1 exploration constant
+#endif
+#ifndef MCTS_ROLLOUT
+#define MCTS_ROLLOUT 1         // leaf value: 1 = heuristic rollout (stronger at 1 s per move), 0 = static evaluation
+#endif
+#ifndef MCTS_K
+#define MCTS_K 0.9              // steepness of the leaf evaluation (win probability per tempo)
+#endif
+#ifndef MCTS_WALL_WEIGHT
+#define MCTS_WALL_WEIGHT 0.2    // value, in tempi, of one wall in hand
+#endif
+#ifndef MCTS_TEMPO
+#define MCTS_TEMPO 0.5          // advantage of the side to move, in tempi
+#endif
+#ifndef MCTS_BIAS
+#define MCTS_BIAS 0.3           // weight of the move-ordering score in the selection formula
+#endif
+#ifndef MCTS_WIDEN
+#define MCTS_WIDEN 1.0          // progressive widening: moves allowed = 2 + MCTS_WIDEN * sqrt(visits)
+#endif
+#ifndef MCTS_PERSONALITY
+#define MCTS_PERSONALITY 0.2    // random +-20% variation of C, K and the wall weight, drawn once per engine
+#endif
 
 namespace quoridor
 {
@@ -43,6 +67,10 @@ namespace quoridor
 			if (_rngState == 0)
 				_rngState = 0x9E3779B97F4A7C15ull;
 
+			_c = Vary(MCTS_C);
+			_k = Vary(MCTS_K);
+			_wallWeight = Vary(MCTS_WALL_WEIGHT);
+
 			states.reserve(_maxNodes);
 			parents.reserve(_maxNodes);
 			moves.reserve(_maxNodes);
@@ -51,6 +79,8 @@ namespace quoridor
 			listOf.reserve(_maxNodes);
 			proven.reserve(_maxNodes);
 			solveDepth.reserve(_maxNodes);
+			bias.reserve(_maxNodes);
+
 			lists.reserve(_maxLists);
 
 			Reset(rootState);
@@ -100,14 +130,16 @@ namespace quoridor
 				Lists& L = lists[listOf[node]];
 				if (L.untriedCount > 0)
 				{
-					const Move a = L.untried[--L.untriedCount];
+					const int slot = --L.untriedCount;
+					const Move a = L.untried[slot];
 					State next = states[node];
 					next.apply(a);
-					node = AddNode(next, node, a);
+					node = AddNode(next, node, a, L.prior[slot]);
 				}
 			}
 
-			const double reward = proven[node] != 0 ? (proven[node] > 0 ? 1.0 : 0.0) : Rollout(states[node]);
+			const double reward = proven[node] != 0 ? (proven[node] > 0 ? 1.0 : 0.0)
+				: (MCTS_ROLLOUT ? Rollout(states[node]) : Evaluate(states[node]));
 
 			Backpropagation(node, reward);
 		}
@@ -129,19 +161,19 @@ namespace quoridor
 		}
 
 	private:
-		static constexpr int MAX_PLIES = 200;
-		static constexpr int GREEDY_PERCENT = 80;
-		static constexpr int WALL_PERCENT = 20;
-		static constexpr int MIN_WALL_SCORE = 1;
-		static constexpr double C = 1.414;
-
 		struct Lists
 		{
 			std::array<int, MAX_MOVES> children;
 			std::array<Move, MAX_MOVES> untried;
+			std::array<int8_t, MAX_MOVES> prior;
 			int childrenCount;
 			int untriedCount;
 		};
+
+		static constexpr int MAX_PLIES = 200;
+		static constexpr int GREEDY_PERCENT = 80;
+		static constexpr int WALL_PERCENT = 20;
+		static constexpr int MIN_WALL_SCORE = 1;
 
 		const std::size_t _maxNodes;
 		const std::size_t _maxLists;
@@ -153,11 +185,18 @@ namespace quoridor
 		std::vector<double> wins;
 		std::vector<int> listOf;
 		std::vector<Lists> lists;
+		std::vector<int8_t> bias;
 
 		std::vector<int8_t> proven;
 		std::vector<int16_t> solveDepth;
 
+		double _c, _k, _wallWeight;
 		uint64_t _rngState = 0x9E3779B97F4A7C15ull;
+
+		double Vary(double base)
+		{
+			return base * (1.0 + MCTS_PERSONALITY * (2.0 * NextRand(1000) / 999.0 - 1.0));
+		}
 
 		void Reset(const State& s)
 		{
@@ -169,13 +208,21 @@ namespace quoridor
 			listOf.clear();
 			lists.clear();
 			proven.clear();
+			bias.clear();
 			solveDepth.clear();
-			AddNode(s, -1, Move{});
+			AddNode(s, -1, Move{}, 0);
 		}
 
-		int AddNode(State s, int parent, Move a)
+		int AddNode(State s, int parent, Move a, int8_t prior)
 		{
-			int id = states.size();
+			const int id = static_cast<int>(states.size());
+			int8_t status = 0;
+			int16_t depth = 0;
+
+			if (s.winner() != -1) status = 1;
+			else
+				SolveRace(s, status, depth);
+
 			states.push_back(s);
 			parents.push_back(parent);
 			moves.push_back(a);
@@ -183,6 +230,7 @@ namespace quoridor
 			wins.push_back(0);
 			listOf.push_back(-1);
 			proven.push_back(s.winner() != -1 ? 1 : 0);
+			bias.push_back(prior);
 			solveDepth.push_back(0);
 
 			if (parent != -1)
@@ -194,6 +242,27 @@ namespace quoridor
 			return id;
 		}
 
+		static void SolveRace(const State& s, int8_t& status, int16_t& depth)
+		{
+			if (s.m_wallsL[0] != 0 || s.m_wallsL[1] != 0)
+				return;
+			const int me = s.m_turn, opp = me ^ 1;
+			const int dMe = s.shortest(s.m_position[me], goalRow(opp));
+			const int dOpp = s.shortest(s.m_position[opp], goalRow(opp));
+			if (dMe < 0 || dOpp < 0)
+				return;
+			if (dOpp - dMe >= 3)
+			{
+				status = -1;
+				depth = static_cast<int16_t>(2 * dMe - 1);
+			}
+			else if (dOpp - dMe <= -4)
+			{
+				status = 1;
+				depth = static_cast<int16_t>(2 * dOpp);
+			}
+		}
+
 		bool EnsureLists(int node)
 		{
 			if (listOf[node] >= 0)
@@ -203,14 +272,26 @@ namespace quoridor
 
 			Lists& L = lists.emplace_back();
 			L.childrenCount = 0;
-			L.untriedCount = GenerateMoves(states[node],  L.untried.data());
+			L.untriedCount = GenerateMoves(states[node],  L.untried.data(), L.prior.data());
 			listOf[node] = static_cast<int>(lists.size()) - 1;
+
 			return true;
 		}
 
 		static int Widen(int nodeVisits)
 		{
 			return 2 + static_cast<int>(std::sqrt(static_cast<double>(nodeVisits)));
+		}
+
+		double Evaluate(const State& s) const
+		{
+			const int me = s.m_turn, opp = me ^ 1;
+			int8_t dMe[81], dOpp[81];
+			s.distMap(goalRow(me), dMe);
+			s.distMap(goalRow(opp), dOpp);
+			const double advantage = (dOpp[s.m_position[opp]] - dMe[s.m_position[me]]) + MCTS_TEMPO
+				+ _wallWeight * (s.m_wallsL[me] - s.m_wallsL[opp]);
+			return 1.0 / (1.0 + std::exp(_k * advantage));
 		}
 
 		int SelectNode(int node)
@@ -226,7 +307,10 @@ namespace quoridor
 
 				if (proven[child] < 0) continue;
 
-				const double score = CalculateUCB1(wins[child], visits[child], log_n);
+				const double prior = std::clamp((bias[child] + 2) / 8.0, 0.0, 1.0);
+				const double score = wins[child] / visits[child]
+					+ _c * std::sqrt(log_n / visits[child])
+					+ MCTS_BIAS * prior / (visits[child] + 1);
 
 				if (score > bestScore)
 				{
@@ -281,6 +365,28 @@ namespace quoridor
 			solveDepth[parent] = static_cast<int16_t>(longest + 1);
 		}
 
+		bool Repeats(int child, const std::vector<uint64_t>& known) const
+		{
+			auto seen = [&known](uint64_t key)
+				{
+					return std::find(known.begin(), known.end(), key) != known.end();
+				};
+
+			if (seen(states[child].m_key))
+				return true;
+			if (listOf[child] < 0)
+				return false;
+
+			const Lists& L = lists[listOf[child]];
+			int reply = -1;
+
+			for (int i = 0; i < L.childrenCount; ++i)
+				if (reply < 0 || visits[L.children[i]] > visits[reply])
+					reply = L.children[i];
+			
+			return reply >= 0 && seen(states[reply].m_key);
+		}
+
 		Move BestMove(const std::vector<uint64_t>* avoid) const
 		{
 			if (listOf[0] < 0)
@@ -295,7 +401,7 @@ namespace quoridor
 			for (int i = 0; i < L.childrenCount; ++i)
 			{
 				const int child = L.children[i];
-				if(pass == 0 && avoid && std::find(avoid->begin(), avoid->end(), states[child].m_key) != avoid->end())
+				if(pass == 0 && avoid && proven[child] <= 0 && Repeats(child, *avoid))
 					continue;
 
 				int key = proven[child] > 0 ? INT_MAX - solveDepth[child]
@@ -340,6 +446,7 @@ namespace quoridor
 				moves[j] = moves[i];
 				visits[j] = visits[i];
 				wins[j] = wins[i];
+				bias[j] = bias[i];
 				proven[j] = proven[i];
 				solveDepth[j] = solveDepth[i];
 
@@ -363,6 +470,7 @@ namespace quoridor
 			wins.resize(kept);
 			listOf.resize(kept);
 			proven.resize(kept);
+			bias.resize(kept);
 			solveDepth.resize(kept);
 			lists.assign(keptLists.begin(), keptLists.end());
 		}
@@ -377,10 +485,10 @@ namespace quoridor
 
 			switch (dir)
 			{
-			case DirN: add(h, r - 1, c); add(h, r - 1, c - 1); break;
-			case DirS: add(h, r, c); add(h, r, c - 1); break;
-			case DirW: add(v, r, c - 1); add(v, r - 1, c - 1); break;
-			default: add(v, r, c); add(v, r - 1, c); break;
+			case DirN: add(h, r - 1, c); add(h, r - 1, c - 1);  break;
+			case DirS: add(h, r, c);	 add(h, r, c - 1);		break;
+			case DirW: add(v, r, c - 1); add(v, r - 1, c - 1);  break;
+			default:   add(v, r, c);	 add(v, r - 1, c);		break;
 			}
 		}
 
@@ -407,7 +515,7 @@ namespace quoridor
 			return (a < 0 || b < 0) ? INT_MIN : (b - distOpp) - (a - distMe);
 		}
 
-		int GenerateMoves(const quoridor::State& s, Move* out) const
+		int GenerateMoves(const quoridor::State& s, Move* out, int8_t* prior)
 		{
 			struct Candidate { int score; Move move; };
 			Candidate cand[MAX_MOVES];
@@ -459,10 +567,16 @@ namespace quoridor
 				}
 			}
 
-			std::sort(cand, cand + n, [](const Candidate& a, const Candidate& b) { return a.score < b.score;});
+			std::sort(cand, cand + n, [](const Candidate& a, const Candidate& b)
+				{
+					return a.score < b.score;
+				});
 
 			for (int i = 0; i < n; ++i)
+			{
 				out[i] = cand[i].move;
+				prior[i] = static_cast<int8_t>(std::clamp(cand[i].score, -100, 100));
+			}
 
 			return n;
 		}
@@ -559,11 +673,6 @@ namespace quoridor
 			_rngState ^= _rngState >> 7;
 			_rngState ^= _rngState << 17;
 			return static_cast<uint32_t>(((_rngState >> 32) * static_cast<uint64_t>(maxExclusive)) >> 32);
-		}
-
-		double CalculateUCB1(double w, double n, double log_n) const
-		{
-			return (w / n) + C * std::sqrt(log_n / n);
 		}
 	};
 };

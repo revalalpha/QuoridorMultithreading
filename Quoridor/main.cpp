@@ -33,7 +33,7 @@ int main()
 	int coresCount = 1;   // read for the referee protocol: the search is single-threaded
 	int budgetMS = 100;
 	State state = State::initial();
-	std::vector<uint64_t> seen;       // positions we created, to avoid repeating them forever
+	std::vector<uint64_t> seen;       // every position of the game so far, so the search can avoid loops
 	std::unique_ptr<Searcher> mcts;   // kept between moves (tree reuse); always rooted on `state`
 
 	std::cerr << "[BOOT] IA demarree" << std::endl;
@@ -82,14 +82,14 @@ int main()
 			stream >> coresCount >> budgetMS;
 			state = State::initial();
 			mcts.reset();
-			seen.clear();
+			seen.assign(1, state.m_key);
 			std::cerr << "[INIT] cores=" << coresCount << " budgetMS=" << budgetMS << std::endl;
 		}
 		else if (command == "start")
 		{
 			state = State::initial();
 			mcts.reset();
-			seen.clear();
+			seen.assign(1, state.m_key);
 
 			int playerIndex = 0;
 			stream >> playerIndex;
@@ -112,6 +112,7 @@ int main()
 				continue;
 			}
 			state.apply(opponentMove);
+			seen.push_back(state.m_key);
 			if (mcts)
 				mcts->Advance(opponentMove);
 
