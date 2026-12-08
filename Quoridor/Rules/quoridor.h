@@ -26,6 +26,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <sstream>
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -267,7 +268,7 @@ namespace quoridor
      * @param[out] out Receives the move on success.
      * @return true if the syntax is valid. Legality must still be checked with State::legal().
      */
-    bool parseMove(const std::string& s, Move& out);
+    bool parseMove(std::istringstream& stream, Move& out);
 
     /** @brief Draws the board as text, with the walls left of each player (debug / console tools). */
     std::string boardToString(const State& s);

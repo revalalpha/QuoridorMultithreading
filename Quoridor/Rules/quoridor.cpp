@@ -342,22 +342,18 @@ namespace quoridor
      */
     std::string moveToString(Move move)
     {
-        std::string text;
+
         if (isPawnMove(move))
         {
-            text += (char)('a' + move % 9);
-            text += (char)('1' + (8 - move / 9));
+            int x = move % 9;
+            int y = move / 9;
+            return "P " + std::to_string(x) + " " + std::to_string(y);
         }
-        else
-        {
-            int wallSlot = slotOf(move);
-            int slotRow = wallSlot >> 3;
-            int slotColumn = wallSlot & 7;
-            text += (char)('a' + slotColumn);
-            text += (char)('0' + (8 - slotRow));
-            text += isHWall(move) ? 'h' : 'v';
-        }
-        return text;
+        int slot = slotOf(move);
+        int x = slot % 8;
+        int y = slot / 8;
+        char type = isHWall(move) ? 'H' : 'V';
+        return std::string(1, type) + " " + std::to_string(x) + " " + std::to_string(y);
     }
 
 
@@ -371,30 +367,28 @@ namespace quoridor
      * @warning Only the SYNTAX is checked (valid letters, ranks in range). Whether the move is allowed
      *          in the current position must still be checked with State::legal().
      */
-    bool parseMove(const std::string& text, Move& outMove)
+    bool parseMove(std::istringstream& stream, Move& outMove)
     {
-        if (text.size() < 2 || text[0] < 'a' || text[0] > 'i' || text[1] < '1' || text[1] > '9')
+        char rawType;
+        int x, y;
+        if (!(stream >> rawType >> x >> y))
             return false;
-        int column = text[0] - 'a';
-        int rank = text[1] - '0';
-        if (text.size() == 2)
-        {
-            outMove = (Move)((9 - rank) * 9 + column);
-            return true;
-        }
-        // walls only exist on the 8x8 slot grid
-        if (text.size() != 3 || column > 7 || rank > 8)
-            return false;
-        int slotRow = 8 - rank;
 
-        if (text[2] == 'h')
+        char type = static_cast<char>(std::toupper(static_cast<unsigned char>(rawType)));
+
+        if (type == 'P')
         {
-            outMove = hMove(slotRow * 8 + column);
+            if (x < 0 || x >= 9 || y < 0 || y >= 9)
+                return false;
+            outMove = static_cast<quoridor::Move>(y * 9 + x);
             return true;
         }
-        if (text[2] == 'v')
+        if (type == 'H' || type == 'V')
         {
-            outMove = vMove(slotRow * 8 + column);
+            if (x < 0 || x >= 8 || y < 0 || y >= 8)
+                return false;
+            int slot = y * 8 + x;
+            outMove = (type == 'H') ? hMove(slot) : vMove(slot);
             return true;
         }
         return false;
