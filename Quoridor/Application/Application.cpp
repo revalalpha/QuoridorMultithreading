@@ -14,6 +14,7 @@
 
 #include <iostream>
 #include "../Rules/quoridor.h"
+#include "../MCTS/mcts.h" 
 
 using namespace quoridor;
 
@@ -233,6 +234,20 @@ namespace application
         CHECK(finishedGames > 100);
     }
 
+    static void testMCTS()
+    {
+        State state = State::initial();
+
+        MCTS<State, Move, 209> search(state);
+        Move move = search.SearchAction(1);
+
+        CHECK(state.legal(move));
+
+        state.apply(move);
+        std::printf("MCTS selected move: %d\n", move);
+        CHECK(state.m_key == state.computeKey());
+    }
+
     int runAllTests()
     {
         g_failures = 0;
@@ -249,6 +264,7 @@ namespace application
         testApplyAndTurns();
         testWinner();
         testRandomGames();
+		testMCTS();
 
         if (g_failures == 0)
             std::printf("ALL TESTS PASSED (%d checks)\n", g_checks);

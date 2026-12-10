@@ -146,24 +146,24 @@ namespace quoridor
         Zobrist()
         {
             uint64_t s = 0x51F0A1D5EEDC0DEull;
-            for (auto& a : m_pawn)
+            for (auto& a : m_Zpawn)
                 for (auto& x : a)
                     x = splitmix64(s);
-            for (auto& x : m_horizontal)
+            for (auto& x : m_Zhorizontal)
                 x = splitmix64(s);
-            for (auto& x : m_vertical)
+            for (auto& x : m_Zvertical)
                 x = splitmix64(s);
-            for (auto& a : m_wallsLeft)
+            for (auto& a : m_ZwallsLeft)
                 for (auto& x : a)
                     x = splitmix64(s);
-            m_turn = splitmix64(s);
+            m_Zturn = splitmix64(s);
         }
 
-        std::array<std::array<uint64_t, 81>, 2> m_pawn;       ///< [player][cell]: the pawn of that player is on that cell.
-        std::array<uint64_t, 64> m_horizontal;                ///< [slot]: a horizontal wall is on that slot.
-        std::array<uint64_t, 64> m_vertical;                  ///< [slot]: a vertical wall is on that slot.
-        std::array<std::array<uint64_t, 11>, 2> m_wallsLeft;  ///< [player][count]: that player has `count` walls left (0..10).
-        uint64_t m_turn;                                      ///< XOR-ed in when player 1 is to move.
+        std::array<std::array<uint64_t, 81>, 2> m_Zpawn;       ///< [player][cell]: the pawn of that player is on that cell.
+        std::array<uint64_t, 64> m_Zhorizontal;                ///< [slot]: a horizontal wall is on that slot.
+        std::array<uint64_t, 64> m_Zvertical;                  ///< [slot]: a vertical wall is on that slot.
+        std::array<std::array<uint64_t, 11>, 2> m_ZwallsLeft;  ///< [player][count]: that player has `count` walls left (0..10).
+        uint64_t m_Zturn;                                      ///< XOR-ed in when player 1 is to move.
     };
 
     /**
@@ -342,7 +342,7 @@ namespace quoridor
         if (isPawnMove(move))
         {
 			//XOR the old cell and the new cell of the moving pawn
-            m_key ^= zobristKeys.m_pawn[movingPlayer][m_position[movingPlayer]] ^ zobristKeys.m_pawn[movingPlayer][move];
+            m_key ^= zobristKeys.m_Zpawn[movingPlayer][m_position[movingPlayer]] ^ zobristKeys.m_Zpawn[movingPlayer][move];
 			//Update the pawn position with the new move
             m_position[movingPlayer] = move;
         }
@@ -354,20 +354,20 @@ namespace quoridor
             {
 				//Update the horizontal wall bitboard and XOR the corresponding Zobrist key
                 m_horizontalWalls |= 1ull << wallSlot;
-                m_key ^= zobristKeys.m_horizontal[wallSlot];
+                m_key ^= zobristKeys.m_Zhorizontal[wallSlot];
             }
 			//Same for vertical walls
             else
             {
                 m_verticalWalls |= 1ull << wallSlot;
-                m_key ^= zobristKeys.m_vertical[wallSlot];
+                m_key ^= zobristKeys.m_Zvertical[wallSlot];
             }
-            m_key ^= zobristKeys.m_wallsLeft[movingPlayer][m_wallsL[movingPlayer]];   // remove the old wall counter
+            m_key ^= zobristKeys.m_ZwallsLeft[movingPlayer][m_wallsL[movingPlayer]];   // remove the old wall counter
             --m_wallsL[movingPlayer];
-            m_key ^= zobristKeys.m_wallsLeft[movingPlayer][m_wallsL[movingPlayer]];   // add the new wall counter
+            m_key ^= zobristKeys.m_ZwallsLeft[movingPlayer][m_wallsL[movingPlayer]];   // add the new wall counter
         }
         m_turn ^= 1;
-        m_key ^= zobristKeys.m_turn;
+        m_key ^= zobristKeys.m_Zturn;
     }
 
     /** @brief Implementation of State::winner(): row 0 reached by player 0, or row 8 by player 1. */

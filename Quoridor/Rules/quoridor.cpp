@@ -51,17 +51,17 @@ namespace quoridor
     {
 		//The Zobrist keys are precomputed random numbers, one for each fact about a position.
         const Zobrist& zobristKeys = zobrist();
-        uint64_t computedKey = zobristKeys.m_pawn[0][m_position[0]] ^ zobristKeys.m_pawn[1][m_position[1]]
-            ^ zobristKeys.m_wallsLeft[0][m_wallsL[0]] ^ zobristKeys.m_wallsLeft[1][m_wallsL[1]];
+        uint64_t computedKey = zobristKeys.m_Zpawn[0][m_position[0]] ^ zobristKeys.m_Zpawn[1][m_position[1]]
+            ^ zobristKeys.m_ZwallsLeft[0][m_wallsLeft[0]] ^ zobristKeys.m_ZwallsLeft[1][m_wallsLeft[1]];
 
         //Walk through every set bit of the wall bitboards (lowest bit first).
         //`remaining &= remaining - 1` clears the lowest set bit at each iteration.
         for (uint64_t remainingWalls = m_horizontalWalls; remainingWalls; remainingWalls &= remainingWalls - 1)
-            computedKey ^= zobristKeys.m_horizontal[ctz64(remainingWalls)];
+            computedKey ^= zobristKeys.m_Zhorizontal[ctz64(remainingWalls)];
         for (uint64_t remainingWalls = m_verticalWalls; remainingWalls; remainingWalls &= remainingWalls - 1)
-            computedKey ^= zobristKeys.m_vertical[ctz64(remainingWalls)];
+            computedKey ^= zobristKeys.m_Zvertical[ctz64(remainingWalls)];
         if (m_turn)
-            computedKey ^= zobristKeys.m_turn;
+            computedKey ^= zobristKeys.m_Zturn;
         return computedKey;
     }
 
@@ -306,7 +306,7 @@ namespace quoridor
         if (isPawnMove(wallMove) || wallMove > 208)
             return false;
 		//The player to move must have at least one wall left, and the placement must be geometrically free
-        if (m_wallsL[m_turn] == 0 || !wallFree(wallMove))
+        if (m_wallsLeft[m_turn] == 0 || !wallFree(wallMove))
             return false;
         State stateWithWall = *this;
         if (isHWall(wallMove))

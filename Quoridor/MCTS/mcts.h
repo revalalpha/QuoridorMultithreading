@@ -15,9 +15,12 @@
 //   5. Contention reduction: virtual loss, try_lock, relaxed atomics, 64-byte-aligned per-thread counters
 
 #pragma once
+#include "../Rules/quoridor.h"
+
 #include <vector>
 #include <cmath>
 #include <array>
+#include <random>
 
 template<typename State, typename Action, std::size_t MAX_ACTIONS>
 class MCTS
@@ -26,25 +29,6 @@ public:
 	MCTS(State rootState)
 	{
 		AddNode(rootState, -1, Action{});
-	}
-
-	void RunIteration()
-	{
-		int node = 0;
-
-		while (untriedCount[node] == 0 && childrenCount[node] > 0)
-			node = SelectNode(node);
-
-		if (untriedCount[node] > 0)
-		{
-			int slot = --untriedCount[node];
-			Action a = untried[node][slot];
-			node = AddNode(states[node].play(a), node, a); //Remplacer .play(action)
-		}
-
-		double reward = states[node].rollout(); //Remplacer Rollout()
-
-		Backpropagation(node, reward);
 	}
 
 	Action SearchAction(int interactions)
@@ -57,95 +41,198 @@ public:
 	}
 
 private:
+	struct Node
+	{
+		State state{};
+		int parent = -1;
+		Action action{};
+
+		std::array<int, MAX_ACTIONS> children{};
+		int childrenCount = 0;
+
+		std::array<Action, MAX_ACTIONS> untried{};
+		int untriedCount = 0;
+
+		int visits = 0;
+		double wins = 0.0;
+	};
+
+	std::vector<Node> nodes;
+	std::mt19937 randomEngine;
+	double explorationConstant = 1.41421356237;
+
 	float _C = 1.414;
 
-	std::vector<State> states;
-	std::vector<int> parents;
-	std::vector<Action> actions;
-	std::vector<int> visits;
-	std::vector<double> wins;
-
-	std::vector<std::array<int, MAX_ACTIONS>> children;
-	std::vector<int> childrenCount;
-
-	std::vector<std::array<Action, MAX_ACTIONS>> untried;
-	std::vector<int> untriedCount;
-
-	int AddNode(State s, int parent, Action a)
+	void RunIteration()
 	{
-		int id = states.size();
-		states.push_back(s);
-		parents.push_back(parent);
-		actions.push_back(a);
-		visits.push_back(0);
-		wins.push_back(0);
+		int nodeId = 0;
 
-		children.emplace_back();
-		childrenCount.push_back(0);
+		while (nodes[nodeId].untriedCount == 0 && nodes[nodeId].childrenCount > 0 && nodes[nodeId].state.winner() == -1)
+			nodeId = SelectChild(nodeId);
 
-		untried.emplace_back();
-		int count = states[id].legal_actions(untried.back()); //remplacer legal_action par les rules
-		untriedCount.push_back(count);
+		if (nodes[nodeId].state.winner() == -1 && nodes[nodeId].untriedCount > 0)
+		{
+			const int actionIndex = --nodes[nodeId].untriedCount;
+			const Action action = nodes[nodeId].untried[actionIndex];
+
+			State childState = nodes[nodeId].state;
+			childState.apply(action);
+
+			nodeId = AddNode(childState, nodeId, action);
+		}
+
+		const double reward = Rollout(nodes[nodeId].state);
+		Backpropagation(nodeId, reward);
+	}
+
+	int AddNode(const State& state, int parent, Action action)
+	{
+		Node node;
+		node.state = state;
+		node.parent = parent;
+		node.action = action;
+		node.untriedCount = LegalActions(state, node.untried);
+
+		const int nodeId = static_cast<int>(nodes.size());
+		nodes.push_back(node);
 
 		if (parent != -1)
 		{
-			int slot = childrenCount[parent]++;
-			children[parent][slot] = id;
+			const int childSlot = nodes[parent].childrenCount++;
+			nodes[parent].children[childSlot] = nodeId;
 		}
 
-		return id;
+		return nodeId;
 	}
 
-	int SelectNode(int node)
+	int LegalActions(const State& state, std::array<Action, MAX_ACTIONS>& actions) const
 	{
-		int bestChild = -1;
-		double bestScore = -1e9;
-		double log_n = std::log(visits[node]);
+		int count = 0;
 
-		for (int i = 0; i < childrenCount[node]; i++)
+		for (int value = 0; value <= 208; ++value)
 		{
-			int child = children[node][i];
-			double score = CalculateUCB1(wins[child], visits[child], log_n);
+			const Action move = static_cast<Action>(value);
+			if (state.legal(move))
+				actions[count++] = move;
+		}
+		return count;
+	}
+
+	int SelectChild(int parentId)
+	{
+		Node& parent = nodes[parentId];
+
+		int bestChild = parent.children[0];
+		double bestScore = -1.0e100;
+		const double logParentVisits = std::log(static_cast<double>(parent.visits) + 1.0);
+
+		for (int i = 0; i < parent.childrenCount; ++i)
+		{
+			const int childId = parent.children[i];
+			const Node& child = nodes[childId];
+
+			double score;
+
+			if (child.visits == 0)
+			{
+				score = 1.0e100;
+			}
+			else
+			{
+				const double parentWinRate = 1.0 - child.wins / child.visits;
+
+				const double exploration = explorationConstant * std::sqrt(logParentVisits / child.visits);
+
+				score = parentWinRate + exploration;
+			}
 
 			if (score > bestScore)
 			{
 				bestScore = score;
-				bestChild = child;
+				bestChild = childId;
 			}
 		}
 
 		return bestChild;
 	}
 
-	void Backpropagation(int node, double reward)
+	void Backpropagation(int nodeId, double reward)
 	{
-		while (node != -1)
+		while (nodeId != -1)
 		{
-			visits[node]++;
-			wins[node] += reward;
+			nodes[nodeId].visits++;
+			nodes[nodeId].wins += reward;
 			reward = 1.0 - reward;
-			node = parents[node];
+			nodeId = nodes[nodeId].parent;
 		}
+	}
+
+	double Rollout(State state)
+	{
+		constexpr int MAX_ROLLOUT_PLIES = 200;
+
+		for (int i = 0; i < MAX_ROLLOUT_PLIES; ++i)
+		{
+			const int winner = state.winner();
+
+			if (winner != -1)
+				return winner == state.m_turn ? 1.0 : 0.0;
+
+			std::array<Action, MAX_ACTIONS> actions{};
+			const int actionCount = LegalActions(state, actions);
+
+			if (actionCount == 0)
+				break;
+
+			std::uniform_int_distribution<int> pickAction(0, actionCount - 1);
+			state.apply(actions[pickAction(randomEngine)]);
+		}
+
+		const int winner = state.winner();
+		if (winner != -1)
+			return winner == state.m_turn ? 1.0 : 0.0;
+
+		const int playerToMove = state.m_turn;
+		const int ownDistance = state.shortest(state.m_position[playerToMove], quoridor::goalRow(playerToMove));
+		const int opponent = playerToMove ^ 1;
+		const int opponentDistance = state.shortest(state.m_position[opponent], quoridor::goalRow(opponent));
+
+		if (ownDistance < 0 && opponentDistance >= 0)
+			return 0.0;
+		if (opponentDistance < 0 && ownDistance >= 0)
+			return 1.0;
+		if (ownDistance < 0 && opponentDistance < 0)
+			return 0.5;
+
+		const double difference = opponentDistance - ownDistance;
+		return 0.5 + 0.5 * difference / (std::abs(difference) + 4.0);
 	}
 
 	Action BestAction()
 	{
+		if (nodes.empty() || nodes[0].childrenCount == 0)
+		{
+			if (!nodes.empty() && nodes[0].untriedCount > 0)
+				return nodes[0].untried[0];
+			return Action{};
+		}
+
 		int bestChild = -1;
 		int maxVisits = -1;
-		for (int i = 0; i < childrenCount[0]; ++i)
+		for (int i = 0; i < nodes[0].childrenCount; ++i)
 		{
-			int child = children[0][i];
-			if (visits[child] > maxVisits)
+			const int childId = nodes[0].children[i];
+
+			if (nodes[childId].visits > maxVisits)
 			{
-				maxVisits = visits[child];
-				bestChild = child;
+				maxVisits = nodes[childId].visits;
+				bestChild = childId;
 			}
 		}
 
 		if (bestChild == -1)
-			return (untriedCount[0] > 0) ? untried[0][0] : Action{};
-
-		return actions[bestChild];
+			return Action{};
+		return nodes[bestChild].action;
 	}
 
 	double CalculateUCB1 (double w, double n, double log_n) const
