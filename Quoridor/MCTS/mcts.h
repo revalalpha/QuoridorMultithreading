@@ -74,12 +74,42 @@
 
 namespace quoridor
 {
+	/**
+	 * @brief Monte-Carlo tree search engine for one player, kept alive for a whole game.
+	 *
+	 * Typical use (see main.cpp):
+	 *  1. build it on the current position;
+	 *  2. call SearchForTime() to get a move;
+	 *  3. call Advance() after EVERY move played on the board (ours and the opponent's), so that the
+	 *     part of the tree that is still useful is kept for the next search.
+	 *
+	 * The tree is stored in two pools: `nodes` (one per position) and `edges` (one per generated move,
+	 * the moves of a node being contiguous). With the transposition table, two move orders that reach the
+	 * same position share the same node, so the "tree" is in fact a graph (it can even contain cycles).
+	 *
+	 * Point of view convention used everywhere: the statistics of a node (`wins`, `proven`) are those of the
+	 * player who just MOVED INTO that node, i.e. the player who chose it from its parent.
+	 *
+	 * @tparam MAX_MOVES Maximum number of moves generated for one position (5 pawn moves + 128 walls).
+	 */
 	template<std::size_t MAX_MOVES = 133>
 	class MCTS
 	{
 		static_assert(MAX_MOVES >= 5 + 128);
 
 	public:
+		/**
+		 * @brief Builds the engine and its memory pools, with @p rootState as the root.
+		 *
+		 * The pools are reserved once here: no allocation happens during the search. The exploration
+		 * constant, K and the wall weight receive a small random variation (MCTS_PERSONALITY), so two
+		 * engines do not play exactly the same games.
+		 *
+		 * @param rootState Position to search from.
+		 * @param maxNodes  Capacity of the node pool. The edge pool holds 10 times more entries and the
+		 *                  transposition table twice as many slots (rounded up to a power of two).
+		 *                  Memory used: about 60 MB with the default value.
+		 */
 		explicit MCTS(const State& rootState, std::size_t maxNodes = 200000)
 			: _maxNodes(maxNodes), _maxEdges(maxNodes * 10)
 		{
@@ -104,7 +134,14 @@ namespace quoridor
 			Reset(rootState);
 		}
 
-		/** Moves the root to the position after @p m, keeping the subtree that was already searched. */
+		/**
+		 * @brief Plays @p m on the root and keeps the part of the graph that is still reachable.
+		 *
+		 * Must be called after every move played in the game, by either player. If @p m was explored, its
+		 * subtree becomes the new root (Reroot()); otherwise the search restarts from an empty tree (Reset()).
+		 *
+		 * @param m A move that is legal in the current root position.
+		 */
 		void Advance(Move m)
 		{
 			State next = nodes[0].s;
@@ -123,7 +160,18 @@ namespace quoridor
 			Reset(next);
 		}
 
-		/** One selection - expansion - evaluation - backpropagation cycle. */
+		/**
+		 * @brief Runs one search iteration: selection, expansion, evaluation, backpropagation.
+		 *
+		 *  - Selection: from the root, follows SelectEdge() while the nodes are already expanded.
+		 *    Progressive widening (Widen()) decides when a node gets a new child instead.
+		 *  - Expansion: creates (or finds in the transposition table) the child of the next untried move.
+		 *  - Evaluation: MCTS_MIX * Rollout() + (1 - MCTS_MIX) * static evaluation, both computed from the
+		 *    same two distance maps. A proven node gives 1 or 0 directly.
+		 *  - Backpropagation(): updates every node of the path, plus the RAVE statistics.
+		 *
+		 * If the descent meets a node already on its path (a cycle), it stops and evaluates the current node.
+		 */
 		void RunIteration()
 		{
 			path.clear();
@@ -189,6 +237,18 @@ namespace quoridor
 			Backpropagation(reward);
 		}
 
+		/**
+		 * @brief Searches until the time budget is spent (or the root is proven) and returns the move to play.
+		 *
+		 * @param budgetMs Time allowed for this move, in milliseconds.
+		 * @param marginMs Safety margin kept unused; -1 means max(20, budgetMs / 20).
+		 * @param avoid    Zobrist keys of the positions already seen in the game (may be null). Moves that
+		 *                 lead back to one of them are avoided when another choice exists (see BestMove()).
+		 * @return The chosen move. With a single generated move, it is returned at once without searching.
+		 *
+		 * @note With MCTS_EARLY_STOP, the search also ends when the best move can no longer change
+		 *       (CannotChange()). This only saves time: useful with a global clock, not with a fixed budget per move.
+		 */
 		Move SearchForTime(int budgetMs, int marginMs = -1, const std::vector<uint64_t>* avoid = nullptr)
 		{
 			using clock = std::chrono::steady_clock;
@@ -215,9 +275,18 @@ namespace quoridor
 			return BestMove(avoid);
 		}
 
+		/**
+		 * @brief Number of iterations run by the last call to SearchForTime() (for logs and benchmarks).
+		 */
 		long LastIterations() const { return _lastIterations; }
 
 	private:
+		/**
+		 * @brief One position of the search graph.
+		 *
+		 * `wins` / `visits` is the average result for the player who moved into this node.
+		 * `proven` comes from the solver: terminal positions, SolveRace() and Solve().
+		 */
 		struct Node
 		{
 			State s;
@@ -230,6 +299,12 @@ namespace quoridor
 			int8_t proven;    // > 0: won for the player who moved into this node, < 0: lost for him
 		};
 
+		/**
+		 * @brief One generated move of a node, and the child it leads to once expanded.
+		 *
+		 * The move and its prior live on the edge, not on the child: with transpositions a child can be
+		 * reached from several parents, by different moves.
+		 */
 		struct Edge
 		{
 			int child;        // node reached, -1 while not expanded
@@ -239,6 +314,9 @@ namespace quoridor
 			Move move;
 		};
 
+		/**
+		 * @brief Set of moves, one bit per move value (0..208); used to collect the moves of an iteration for RAVE.
+		 */
 		using MoveSet = std::array<uint64_t, 4>;   // one bit per move value (0..208)
 
 		static constexpr int MAX_PLIES = 200;
@@ -264,11 +342,19 @@ namespace quoridor
 
 		// ---------------------------------------------------------------- tree management
 
+		/**
+		 * @brief Returns @p base with a random variation of +-MCTS_PERSONALITY (drawn once per engine).
+		 */
 		double Vary(double base)
 		{
 			return base * (1.0 + MCTS_PERSONALITY * (2.0 * NextRand(1000) / 999.0 - 1.0));
 		}
 
+		/**
+		 * @brief Empties the graph and the transposition table, then creates the root on @p s.
+		 *
+		 * @note Clears the whole transposition table (2 MB with the default size).
+		 */
 		void Reset(const State& s)
 		{
 			nodes.clear();
@@ -277,6 +363,11 @@ namespace quoridor
 			AddNode(s);
 		}
 
+		/**
+		 * @brief Looks for the node of a position in the transposition table (open addressing, linear probing).
+		 * @param key Zobrist key of the position.
+		 * @return The node index, or -1 if the position is not in the graph.
+		 */
 		int TTFind(uint64_t key) const
 		{
 			const std::size_t mask = ttKeys.size() - 1;
@@ -289,6 +380,9 @@ namespace quoridor
 			}
 		}
 
+		/**
+		 * @brief Records that the position @p key is node @p id (overwrites an existing entry with the same key).
+		 */
 		void TTInsert(uint64_t key, int id)
 		{
 			const std::size_t mask = ttKeys.size() - 1;
@@ -299,6 +393,14 @@ namespace quoridor
 			ttIds[i] = id;
 		}
 
+		/**
+		 * @brief Appends a new node for @p s to the pool, with no move generated yet.
+		 *
+		 * A finished game is marked as won for the player who just moved; a pure race (no wall left on either
+		 * side) may be solved at once by SolveRace().
+		 *
+		 * @return Index of the new node. The pool is reserved, so references to other nodes stay valid.
+		 */
 		int AddNode(const State& s)
 		{
 			Node n{};
@@ -320,7 +422,14 @@ namespace quoridor
 			return id;
 		}
 
-		/** Creates the child of the next unexpanded edge of @p node (or links it to an existing node). */
+		/**
+		 * @brief Expands the next untried move of @p node (the moves are sorted best first).
+		 *
+		 * The resulting position is first looked up in the transposition table: if it already exists, the edge
+		 * points to that node instead of creating a duplicate.
+		 *
+		 * @return Index of the expanded edge.
+		 */
 		int ExpandEdge(int node)
 		{
 			Node& n = nodes[node];
@@ -337,6 +446,14 @@ namespace quoridor
 			return e;
 		}
 
+		/**
+		 * @brief Generates the moves of @p node if not done yet, and turns their scores into priors.
+		 *
+		 * The move-ordering score of GenerateMoves() goes through a softmax of temperature MCTS_PRIOR_T
+		 * (scores clamped to [-5, 10]); the result is the prior probability used by PUCT in SelectEdge().
+		 *
+		 * @return false if the edge pool is full (the node then stays a leaf), true otherwise.
+		 */
 		bool EnsureEdges(int node)
 		{
 			if (nodes[node].first >= 0)
@@ -368,12 +485,24 @@ namespace quoridor
 			return true;
 		}
 
+		/**
+		 * @brief Progressive widening: number of children a node may have after @p nodeVisits visits.
+		 * @return 2 + MCTS_WIDEN * sqrt(nodeVisits). The best moves are expanded first, the others only
+		 *         once the node has been visited enough.
+		 */
 		static int Widen(int nodeVisits)
 		{
 			return 2 + static_cast<int>(MCTS_WIDEN * std::sqrt(static_cast<double>(nodeVisits)));
 		}
 
-		/** Keeps only what is reachable from @p newRoot (a graph walk, the tree may share nodes). */
+		/**
+		 * @brief Makes @p newRoot the root and drops every node that is no longer reachable from it.
+		 *
+		 * Walks the graph from @p newRoot (breadth first, so cycles and shared nodes are handled), copies the
+		 * kept nodes and their edges into fresh pools with new indices, then rebuilds the transposition table.
+		 *
+		 * @param newRoot Index of the node of the new current position.
+		 */
 		void Reroot(int newRoot)
 		{
 			const int n = static_cast<int>(nodes.size());
@@ -429,6 +558,17 @@ namespace quoridor
 
 		// ---------------------------------------------------------------- selection and backpropagation
 
+		/**
+		 * @brief Chooses which expanded child of @p node the descent follows (PUCT + RAVE).
+		 *
+		 * score = Q + c * prior * sqrt(N) / (1 + n), where:
+		 *  - Q mixes the real average result of the child and its RAVE average, with
+		 *    beta = sqrt(K / (3 n + K)): RAVE dominates while the child has few visits;
+		 *  - prior comes from the move ordering (EnsureEdges()), N and n are the visits of the node and the child.
+		 * A child proven won is returned at once; a child proven lost is skipped.
+		 *
+		 * @return Index of the chosen edge, or -1 if every expanded child is proven lost.
+		 */
 		int SelectEdge(int node) const
 		{
 			const Node& n = nodes[node];
@@ -463,10 +603,24 @@ namespace quoridor
 			return best;
 		}
 
+		/**
+		 * @brief Adds @p m to @p set.
+		 */
 		static void AddMove(MoveSet& set, Move m) { set[m >> 6] |= 1ull << (m & 63); }
+		/**
+		 * @brief Tells whether @p m is in @p set.
+		 */
 		static bool HasMove(const MoveSet& set, Move m) { return (set[m >> 6] >> (m & 63)) & 1; }
 
-		/** @p reward is the value of the leaf for the player who moved into it. */
+		/**
+		 * @brief Sends the result of the iteration back up the path, from the leaf to the root.
+		 *
+		 * At each node: visits + 1, wins + reward, then the point of view flips (reward = 1 - reward) for the
+		 * parent. RAVE: each move of the node that its player played LATER in the iteration (in the path or the
+		 * rollout) is credited with the result. A proven child is passed to Solve() for its parent.
+		 *
+		 * @param reward Value of the leaf for the player who moved into it, in [0, 1].
+		 */
 		void Backpropagation(double reward)
 		{
 			for (int k = static_cast<int>(path.size()) - 1; k >= 0; --k)
@@ -502,6 +656,14 @@ namespace quoridor
 			}
 		}
 
+		/**
+		 * @brief Propagates a proven result from @p child to @p parent (MCTS-Solver).
+		 *
+		 *  - Child won by its mover: the parent's side to move has a winning move, so the parent is lost for
+		 *    the player who moved into it (keeping the shortest win).
+		 *  - Every child lost: the parent is won, but only if ALL legal moves were generated, i.e. the player to
+		 *    move has no wall left (the generator skips many walls, so with walls in hand nothing is concluded).
+		 */
 		void Solve(int parent, int child)
 		{
 			Node& p = nodes[parent];
@@ -535,6 +697,14 @@ namespace quoridor
 			p.solveDepth = static_cast<int16_t>(longest + 1);
 		}
 
+		/**
+		 * @brief Solves a pure race (no wall left on either side) when the gap in distance is large.
+		 *
+		 * Margins of 3 and 4 steps leave room for the tempo gained or lost when the pawns jump over each other.
+		 *
+		 * @param[out] status -1 if the side to move wins, 1 if it loses, unchanged (0) when the race is close.
+		 * @param[out] depth  Number of plies until the end of the game, for the shortest-win / longest-loss choice.
+		 */
 		static void SolveRace(const State& s, int8_t& status, int16_t& depth)
 		{
 			if (s.m_wallsL[0] != 0 || s.m_wallsL[1] != 0)
@@ -558,7 +728,14 @@ namespace quoridor
 
 		// ---------------------------------------------------------------- move choice and time
 
-		/** True when the most visited root move can no longer be overtaken before the deadline. */
+		/**
+		 * @brief Early stop test: true when the most visited root move can no longer be overtaken.
+		 *
+		 * The remaining iterations are estimated from the speed so far. The second move must stay out of the
+		 * 90 % band used by BestMove(), and at least 30 % of the budget must be spent, because the visits
+		 * inherited from the previous move (tree reuse) can be misleading. Never stops while root moves are
+		 * still untried, while the best move is proven, or while it repeats a position of the game.
+		 */
 		bool CannotChange(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point deadline,
 			long iterations, const std::vector<uint64_t>* avoid) const
 		{
@@ -586,6 +763,9 @@ namespace quoridor
 			return elapsed >= 0.3 * (elapsed + left) && 0.9 * first - second > remaining;
 		}
 
+		/**
+		 * @brief Shortest-path length of the player who moved into @p child (tie-break between losing moves).
+		 */
 		int MoverDistance(int child) const
 		{
 			const State& s = nodes[child].s;
@@ -593,6 +773,14 @@ namespace quoridor
 			return s.shortest(s.m_position[mover], goalRow(mover));
 		}
 
+		/**
+		 * @brief Tells whether playing towards @p child goes back to an already seen position.
+		 *
+		 * Checks the position of @p child and the position after the opponent's most visited reply, so that
+		 * two-move back-and-forth loops are also detected.
+		 *
+		 * @param known Zobrist keys of the positions of the game so far.
+		 */
 		bool Repeats(int child, const std::vector<uint64_t>& known) const
 		{
 			auto seen = [&known](uint64_t key)
@@ -613,6 +801,18 @@ namespace quoridor
 			return reply >= 0 && seen(nodes[reply].s.m_key);
 		}
 
+		/**
+		 * @brief Chooses the move to play at the root, once the search is over.
+		 *
+		 * Order of preference, first among the moves that do not repeat a position, then among all of them:
+		 *  1. a proven win, the shortest one;
+		 *  2. an unproven move: among those with at least 90 % of the maximum visits (statistically tied),
+		 *     the one with the best static evaluation. Without this, when every move wins (or every move
+		 *     loses) the visits are flat and the pawn wanders back and forth;
+		 *  3. everything is lost: the longest loss, then the move that keeps our own path shortest.
+		 *
+		 * @param avoid Keys of the positions already seen in the game (may be null).
+		 */
 		Move BestMove(const std::vector<uint64_t>* avoid) const
 		{
 			const Node& root = nodes[0];
@@ -678,7 +878,15 @@ namespace quoridor
 
 		// ---------------------------------------------------------------- evaluation
 
-		/** Value of @p s for the player who just moved, from distance maps indexed by player. */
+		/**
+		 * @brief Static evaluation of @p s, for the player who just moved (the one NOT to move).
+		 *
+		 * advantage (in tempi, for the side to move) = opponent distance - own distance + MCTS_TEMPO
+		 *                                            + wall weight * (own walls - opponent walls);
+		 * result = 1 / (1 + exp(K * advantage)), a win probability in ]0, 1[.
+		 *
+		 * @param dist Distance maps indexed by PLAYER: dist[p] = distances to the goal row of player p.
+		 */
 		double EvaluateFrom(const State& s, const int8_t(*dist)[81]) const
 		{
 			const int me = s.m_turn, opp = me ^ 1;
@@ -687,6 +895,9 @@ namespace quoridor
 			return 1.0 / (1.0 + std::exp(_k * advantage));
 		}
 
+		/**
+		 * @brief Same as EvaluateFrom(), computing the two distance maps itself (two BFS).
+		 */
 		double Evaluate(const State& s) const
 		{
 			int8_t dist[2][81];
@@ -697,6 +908,13 @@ namespace quoridor
 
 		// ---------------------------------------------------------------- move generation
 
+		/**
+		 * @brief Adds to @p h / @p v the (up to two) wall slots that block the step from cell (@p r, @p c)
+		 *        in direction @p dir.
+		 *
+		 * A wall is 2 cells long, so a given step between two cells can be cut by two different slots.
+		 * Slots outside the 8x8 grid are ignored.
+		 */
 		static void EdgeSlots(uint64_t& h, uint64_t& v, int r, int c, int dir)
 		{
 			auto add = [](uint64_t& mask, int row, int col)
@@ -757,7 +975,14 @@ namespace quoridor
 			}
 		}
 
-		/** Full version (two BFS), used by the rollouts. */
+		/**
+		 * @brief Gain of a wall for the player to move: opponent's lengthening - own lengthening.
+		 *
+		 * Full version, with two BFS; used by the rollouts. GenerateMoves() has a faster inline version that
+		 * only recomputes the paths the wall actually cuts.
+		 *
+		 * @return The gain in steps, or INT_MIN if the wall cannot be placed or would close a path.
+		 */
 		static int WallScore(const State& s, Move wall, int distMe, int distOpp)
 		{
 			if (!s.wallFree(wall))
@@ -771,6 +996,23 @@ namespace quoridor
 			return (a < 0 || b < 0) ? INT_MIN : (b - distOpp) - (a - distMe);
 		}
 
+		/**
+		 * @brief Generates the moves searched for @p s, sorted from the most to the least promising.
+		 *
+		 * Pawn moves: all of them. Score = steps gained towards the goal (-1, 0 or 1, 2 for a jump),
+		 * 100 for a winning move.
+		 *
+		 * Walls (if the player has some left), score = gain (see WallScore()):
+		 *  - offensive: the slots that cut one of the opponent's shortest paths (ShortestPaths());
+		 *  - defensive (MCTS_DEFENSIVE): the slots around our own shortest paths, up to MCTS_DEF_STEPS steps
+		 *    ahead, that do not cut them. Placing one takes a slot the opponent would need to block us.
+		 * With MCTS_DEFENSIVE, walls of gain 0 are kept with score -1, so they come after the useful moves.
+		 * Most other walls are never generated: this is what keeps the branching factor small.
+		 *
+		 * @param[out] out   The moves (at least MAX_MOVES entries).
+		 * @param[out] score Their move-ordering scores, same order.
+		 * @return The number of moves.
+		 */
 		int GenerateMoves(const State& s, Move* out, int* score)
 		{
 			struct Candidate { int score; Move move; };
@@ -841,6 +1083,17 @@ namespace quoridor
 
 		// ---------------------------------------------------------------- rollout
 
+		/**
+		 * @brief Rollout policy for walls: tries to block the opponent's next step on his shortest path.
+		 *
+		 * Only the first step of one shortest path is tried. The wall is placed only if its gain is at least
+		 * MIN_WALL_SCORE; the distance maps are then recomputed.
+		 *
+		 * @param[in,out] sim    Simulated position, modified if a wall is placed.
+		 * @param[in,out] dist   Distance maps indexed by player, kept up to date.
+		 * @param[out]    placed The wall placed.
+		 * @return true if a wall was placed.
+		 */
 		bool RolloutWall(State& sim, int8_t(*dist)[81], Move& placed) const
 		{
 			const int me = sim.m_turn, opp = me ^ 1;
@@ -876,7 +1129,18 @@ namespace quoridor
 			return false;
 		}
 
-		/** Value for the player who moved into @p nodeState. Records the moves played (RAVE). */
+		/**
+		 * @brief Plays a short random game from @p nodeState and returns its value.
+		 *
+		 * Policy at each ply: WALL_PERCENT % chance to try RolloutWall(), otherwise a pawn step, greedy along
+		 * the shortest path GREEDY_PERCENT % of the time and random otherwise (always greedy when nobody has
+		 * walls left: the race is then deterministic). The game stops after MCTS_ROLLOUT_PLIES plies.
+		 * Every move played is recorded in `played` for RAVE.
+		 *
+		 * @param startDist Distance maps of @p nodeState, indexed by player (already computed by the caller).
+		 * @return For the player who moved into @p nodeState: 0.5 +- 0.5 * 0.98^plies if the game ended (a
+		 *         quick win is worth more than a slow one), otherwise the static evaluation of the position reached.
+		 */
 		double Rollout(const State& nodeState, const int8_t(*startDist)[81])
 		{
 			const int justMovedPlayer = nodeState.m_turn ^ 1;
@@ -939,6 +1203,11 @@ namespace quoridor
 			return ((sim.m_turn ^ 1) == justMovedPlayer) ? v : 1.0 - v;
 		}
 
+		/**
+		 * @brief Fast pseudo-random number (xorshift64) in [0, @p maxExclusive).
+		 *
+		 * Uses a multiplication instead of a modulo to map the random value to the range.
+		 */
 		uint32_t NextRand(uint32_t maxExclusive)
 		{
 			_rngState ^= _rngState << 13;
