@@ -63,7 +63,7 @@
 #define MCTS_USE_TT 1
 #endif
 #ifndef MCTS_EARLY_STOP
-#define MCTS_EARLY_STOP 1
+#define MCTS_EARLY_STOP 0
 #endif
 #ifndef MCTS_DEFENSIVE
 #define MCTS_DEFENSIVE 1        // generate defensive and gain-0 walls in the tree
@@ -243,7 +243,7 @@ namespace quoridor
 
 		static constexpr int MAX_PLIES = 200;
 		static constexpr int GREEDY_PERCENT = 80;
-		static constexpr int WALL_PERCENT = 20;
+		static constexpr int WALL_PERCENT = 0;
 		static constexpr int MIN_WALL_SCORE = 1;
 
 		const std::size_t _maxNodes;
