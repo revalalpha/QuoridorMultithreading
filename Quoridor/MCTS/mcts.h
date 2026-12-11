@@ -63,7 +63,7 @@
 #define MCTS_USE_TT 1
 #endif
 #ifndef MCTS_EARLY_STOP
-#define MCTS_EARLY_STOP 0
+#define MCTS_EARLY_STOP 1
 #endif
 #ifndef MCTS_DEFENSIVE
 #define MCTS_DEFENSIVE 1        // generate defensive and gain-0 walls in the tree
