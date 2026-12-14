@@ -218,12 +218,10 @@ namespace quoridor
 		int AddNode(State s, int parent, Move a, int8_t prior)
 		{
 			const int id = static_cast<int>(states.size());
-			int8_t status = 0;
-			int16_t depth = 0;
-
-			if (s.winner() != -1) status = 1;
-			else
-				SolveRace(s, status, depth);
+			// Only mark outcomes proven when the game rules confirm an actual win.
+			// Distance-based race estimates are useful heuristics, but are not proofs:
+			// pawn jumps and interaction can change the race, so do not prune on them.
+			const int8_t status = (s.winner() != -1) ? 1 : 0;
 
 			states.push_back(s);
 			parents.push_back(parent);
@@ -231,9 +229,9 @@ namespace quoridor
 			visits.push_back(0);
 			wins.push_back(0);
 			listOf.push_back(-1);
-			proven.push_back(s.winner() != -1 ? 1 : 0);
+			proven.push_back(status);
 			bias.push_back(prior);
-			solveDepth.push_back(0);
+			solveDepth.push_back(0); // Terminal nodes are wins in 0 further plies.
 
 			if (parent != -1)
 			{
@@ -242,27 +240,6 @@ namespace quoridor
 			}
 
 			return id;
-		}
-
-		static void SolveRace(const State& s, int8_t& status, int16_t& depth)
-		{
-			if (s.m_wallsLeft[0] != 0 || s.m_wallsLeft[1] != 0)
-				return;
-			const int me = s.m_turn, opp = me ^ 1;
-			const int dMe = s.shortest(s.m_position[me], goalRow(opp));
-			const int dOpp = s.shortest(s.m_position[opp], goalRow(opp));
-			if (dMe < 0 || dOpp < 0)
-				return;
-			if (dOpp - dMe >= 3)
-			{
-				status = -1;
-				depth = static_cast<int16_t>(2 * dMe - 1);
-			}
-			else if (dOpp - dMe <= -4)
-			{
-				status = 1;
-				depth = static_cast<int16_t>(2 * dOpp);
-			}
 		}
 
 		bool EnsureLists(int node)
@@ -282,7 +259,7 @@ namespace quoridor
 
 		static int Widen(int nodeVisits)
 		{
-			return 2 + static_cast<int>(std::sqrt(static_cast<double>(nodeVisits)));
+			return 2 + static_cast<int>(MCTS_WIDEN * std::sqrt(static_cast<double>(nodeVisits)));
 		}
 
 		double Evaluate(const State& s) const
@@ -542,30 +519,18 @@ namespace quoridor
 
 			if (s.m_wallsLeft[me] > 0)
 			{
-				uint64_t h = 0, v = 0;
-				int cell = s.m_position[opp];
-
-				for (bool moved = true; moved && distOpp[cell] > 0;)
+				// Enumerate every wall slot. WallScore rejects overlaps, crossings, and
+				// placements that trap either pawn, while retaining legal walls that do
+				// not touch the opponent's currently selected shortest path.
+				for (int slot = 0; slot < 64; ++slot)
 				{
-					moved = false;
-					for (int d = 0; d < 4 && !moved; ++d)
+					for (int orientation = 0; orientation < 2; ++orientation)
 					{
-						if (!s.canStep(cell, d) || distOpp[cell + DELTA[d]] != distOpp[cell] - 1)
-							continue;
-						EdgeSlots(h, v, cell / 9, cell % 9, d);
-						cell += DELTA[d];
-						moved = true;
+						const Move wall = orientation == 0 ? hMove(slot) : vMove(slot);
+						const int score = WallScore(s, wall, dMe, dOpp);
+						if (score != INT_MIN)
+							cand[n++] = { score, wall };
 					}
-				}
-
-				Move walls[128];
-				const int wallCount = MasksToMoves(h, v, walls);
-				
-				for (int i = 0; i < wallCount; ++i)
-				{
-					const int score = WallScore(s, walls[i], dMe, dOpp);
-					if (score >= MIN_WALL_SCORE)
-						cand[n++] = { score, walls[i] };
 				}
 			}
 
