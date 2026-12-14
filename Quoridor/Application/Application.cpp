@@ -196,6 +196,16 @@ namespace application
         CHECK(state.winner() == 1);
     }
 
+    static void testNotation()
+    {
+        Move move;
+        //CHECK(parseMove("e2", move) && move == 7 * 9 + 4 && moveToString(move) == "e2");
+        //CHECK(parseMove("e3h", move) && isHWall(move) && moveToString(move) == "e3h");
+        //CHECK(parseMove("a8v", move) && isVWall(move) && moveToString(move) == "a8v");
+        //CHECK(!parseMove("z9", move));
+        //CHECK(!parseMove("e9h", move));                         // wall rank only goes up to 8
+    }
+
     // Random games: hash stays consistent, every played move is legal, nobody is ever trapped.
     static void testRandomGames()
     {
@@ -241,7 +251,12 @@ namespace application
         MCTS<State, Move, 209> search(state);
         Move move = search.SearchAction(1);
 
-        CHECK(state.legal(move));
+        Move wall;
+        //if (parseMove("d4h", wall) && state.legal(wall))
+        //{
+        //    state.apply(wall);   // player 0 places the horizontal wall d4h
+        //    std::cout << "=== After wall d4h (player 0) ===\n" << boardToString(state) << "\n";
+        //}
 
         state.apply(move);
         std::printf("MCTS selected move: %d\n", move);

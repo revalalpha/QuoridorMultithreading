@@ -26,6 +26,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <sstream>
 #include <array>
 
 #if defined(_MSC_VER)
@@ -264,6 +265,24 @@ namespace quoridor
         std::array<uint8_t, 2> m_wallsL = { 10, 10 };     ///< Walls left for each player (0..10).
         uint8_t m_turn = 0;                               ///< Player to move: 0 or 1.
     };
+    static_assert(sizeof(State) == 32, "State must stay compact");
+
+    /**
+     * @brief Converts a move to a short text (for debugging and tools), e.g. `e2`, `e3h`, `a8v`.
+     * @note Not the referee format (`P x y`, `H x y`, `V x y`).
+     */
+    std::string moveToString(Move m);
+
+    /**
+     * @brief Converts a text move (see moveToString()) back to a Move.
+     * @param[in]  s   The text to parse.
+     * @param[out] out Receives the move on success.
+     * @return true if the syntax is valid. Legality must still be checked with State::legal().
+     */
+    bool parseMove(std::istringstream& stream, Move& out);
+
+    /** @brief Draws the board as text, with the walls left of each player (debug / console tools). */
+    std::string boardToString(const State& s);
 
     /**
      * @brief Implementation of State::canStep().

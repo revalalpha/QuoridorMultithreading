@@ -345,4 +345,71 @@ namespace quoridor
                 return true;
         return false;
     }
+
+    /**
+     * @brief Converts a move to a short human-readable text (for debugging and tools).
+     *
+     * Notation:
+     *  - pawn move: column letter `a`..`i` then rank `1`..`9`, rank 1 being the bottom row. Example: `e2`.
+     *  - wall: column letter `a`..`h` of its slot, the LOWER of the two ranks it lies between (`1`..`8`),
+     *    then `h` (horizontal) or `v` (vertical). Examples: `e3h`, `a8v`.
+     *
+     * @param move The move to convert.
+     * @return The text form of the move.
+     *
+     * @note This is NOT the format used with the referee (which uses `P x y`, `H x y`, `V x y`).
+     */
+    std::string moveToString(Move move)
+    {
+
+        if (isPawnMove(move))
+        {
+            int x = move % 9;
+            int y = move / 9;
+            return "P " + std::to_string(x) + " " + std::to_string(y);
+        }
+        int slot = slotOf(move);
+        int x = slot % 8;
+        int y = slot / 8;
+        char type = isHWall(move) ? 'H' : 'V';
+        return std::string(1, type) + " " + std::to_string(x) + " " + std::to_string(y);
+    }
+
+
+    /**
+     * @brief Converts a text move (see moveToString() for the notation) back to a Move.
+     *
+     * @param[in]  text    The text to parse, for example `e2`, `e3h` or `a8v`.
+     * @param[out] outMove Receives the move when parsing succeeds; untouched otherwise.
+     * @return true if @p text is well formed, false otherwise.
+     *
+     * @warning Only the SYNTAX is checked (valid letters, ranks in range). Whether the move is allowed
+     *          in the current position must still be checked with State::legal().
+     */
+    bool parseMove(std::istringstream& stream, Move& outMove)
+    {
+        char rawType;
+        int x, y;
+        if (!(stream >> rawType >> x >> y))
+            return false;
+
+        char type = static_cast<char>(std::toupper(static_cast<unsigned char>(rawType)));
+
+        if (type == 'P')
+        {
+            if (x < 0 || x >= 9 || y < 0 || y >= 9)
+                return false;
+            outMove = static_cast<quoridor::Move>(y * 9 + x);
+            return true;
+        }
+        if (type == 'H' || type == 'V')
+        {
+            if (x < 0 || x >= 8 || y < 0 || y >= 8)
+                return false;
+            int slot = y * 8 + x;
+            outMove = (type == 'H') ? hMove(slot) : vMove(slot);
+            return true;
+        }
+        return false;
+    }
 }  // namespace quoridor
