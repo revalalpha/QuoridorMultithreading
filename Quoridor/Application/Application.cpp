@@ -61,7 +61,7 @@ namespace application
 
         CHECK(state.m_turn == 0);
         CHECK(state.m_position[0] == 76 && state.m_position[1] == 4);
-        CHECK(state.m_wallsL[0] == 10 && state.m_wallsL[1] == 10);
+        CHECK(state.m_wallsLeft[0] == 10 && state.m_wallsLeft[1] == 10);
         CHECK(state.winner() == -1);
         CHECK(state.m_key == state.computeKey());
 
@@ -166,7 +166,7 @@ namespace application
     static void testNoWallsLeft()
     {
         State state = State::initial();
-        state.m_wallsL[0] = 0;
+        state.m_wallsLeft[0] = 0;
         CHECK(!state.wallLegal(hMove(0)));
         CHECK(!state.legal(hMove(0)));
     }
@@ -180,7 +180,7 @@ namespace application
         CHECK(state.m_key == state.computeKey());
 
         state.apply(hMove(0));                                  // player 1 places a wall
-        CHECK(state.m_wallsL[1] == 9 && state.m_wallsL[0] == 10);
+        CHECK(state.m_wallsLeft[1] == 9 && state.m_wallsLeft[0] == 10);
         CHECK(state.m_turn == 0);
         CHECK((state.m_horizontalWalls & 1ull) == 1ull);
         CHECK(state.m_key == state.computeKey());
@@ -217,7 +217,7 @@ namespace application
             for (int ply = 0; ply < 400 && state.winner() < 0; ++ply)
             {
                 Move chosen;
-                if (state.m_wallsL[state.m_turn] > 0 && rng.below(3) == 0)
+                if (state.m_wallsLeft[state.m_turn] > 0 && rng.below(3) == 0)
                 {
                     Move wall = rng.below(2) ? hMove((int)rng.below(64)) : vMove((int)rng.below(64));
                     if (!state.wallLegal(wall))
@@ -248,8 +248,8 @@ namespace application
     {
         State state = State::initial();
 
-        MCTS<State, Move, 209> search(state);
-        Move move = search.SearchAction(1);
+        MCTS<> search(state);
+        Move move = search.SearchForTime(100);
 
         Move wall;
         //if (parseMove("d4h", wall) && state.legal(wall))

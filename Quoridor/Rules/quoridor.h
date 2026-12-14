@@ -262,7 +262,7 @@ namespace quoridor
         uint64_t m_verticalWalls = 0;                     ///< Bitboard of vertical walls: bit `i * 8 + j` is slot (i, j).
         uint64_t m_key = 0;                               ///< Zobrist hash of the position, kept up to date by apply().
         std::array<uint8_t, 2> m_position = { 76, 4 };    ///< Cell (0..80) of each pawn. Start: player 0 on e1 (76), player 1 on e9 (4).
-        std::array<uint8_t, 2> m_wallsL = { 10, 10 };     ///< Walls left for each player (0..10).
+        std::array<uint8_t, 2> m_wallsLeft = { 10, 10 };     ///< Walls left for each player (0..10).
         uint8_t m_turn = 0;                               ///< Player to move: 0 or 1.
     };
     static_assert(sizeof(State) == 32, "State must stay compact");
@@ -381,9 +381,9 @@ namespace quoridor
                 m_verticalWalls |= 1ull << wallSlot;
                 m_key ^= zobristKeys.m_Zvertical[wallSlot];
             }
-            m_key ^= zobristKeys.m_ZwallsLeft[movingPlayer][m_wallsL[movingPlayer]];   // remove the old wall counter
-            --m_wallsL[movingPlayer];
-            m_key ^= zobristKeys.m_ZwallsLeft[movingPlayer][m_wallsL[movingPlayer]];   // add the new wall counter
+            m_key ^= zobristKeys.m_ZwallsLeft[movingPlayer][m_wallsLeft[movingPlayer]];   // remove the old wall counter
+            --m_wallsLeft[movingPlayer];
+            m_key ^= zobristKeys.m_ZwallsLeft[movingPlayer][m_wallsLeft[movingPlayer]];   // add the new wall counter
         }
         m_turn ^= 1;
         m_key ^= zobristKeys.m_Zturn;

@@ -246,7 +246,7 @@ namespace quoridor
 
 		static void SolveRace(const State& s, int8_t& status, int16_t& depth)
 		{
-			if (s.m_wallsL[0] != 0 || s.m_wallsL[1] != 0)
+			if (s.m_wallsLeft[0] != 0 || s.m_wallsLeft[1] != 0)
 				return;
 			const int me = s.m_turn, opp = me ^ 1;
 			const int dMe = s.shortest(s.m_position[me], goalRow(opp));
@@ -292,7 +292,7 @@ namespace quoridor
 			s.distMap(goalRow(me), dMe);
 			s.distMap(goalRow(opp), dOpp);
 			const double advantage = (dOpp[s.m_position[opp]] - dMe[s.m_position[me]]) + MCTS_TEMPO
-				+ _wallWeight * (s.m_wallsL[me] - s.m_wallsL[opp]);
+				+ _wallWeight * (s.m_wallsLeft[me] - s.m_wallsLeft[opp]);
 			return 1.0 / (1.0 + std::exp(_k * advantage));
 		}
 
@@ -540,7 +540,7 @@ namespace quoridor
 				cand[n++] = { pawn[i] / 9 == goalRow(me) ? 100 : dMe - distMe[pawn[i]], pawn[i] };
 			}
 
-			if (s.m_wallsL[me] > 0)
+			if (s.m_wallsLeft[me] > 0)
 			{
 				uint64_t h = 0, v = 0;
 				int cell = s.m_position[opp];
@@ -630,7 +630,7 @@ namespace quoridor
 			{
 				const int me = sim.m_turn;
 
-				if (sim.m_wallsL[me] > 0 && NextRand(100) < WALL_PERCENT && RolloutWall(sim, dist))
+				if (sim.m_wallsLeft[me] > 0 && NextRand(100) < WALL_PERCENT && RolloutWall(sim, dist))
 					continue;
 
 				const int count = sim.pawnMoves(pawn);
