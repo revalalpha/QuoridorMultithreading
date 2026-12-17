@@ -3,16 +3,14 @@
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <cstdint>
 #include <vector>
 
 #include "Rules/quoridor.h"
 #include "MCTS/mcts.h"
 
-// Our board has player 0 starting on row 8 (cell y = 8) and walking towards y = 0. If the referee numbers rows
-// from the other side (its player 0 starts on y = 0), every coordinate must be mirrored on the way in and out.
 constexpr bool FLIP_Y = true;
 
-// Mirrors a move vertically (pawn row y -> 8 - y, wall slot row y -> 7 - y). Applying it twice gives the move back.
 static quoridor::Move FlipY(quoridor::Move m)
 {
 	using namespace quoridor;
@@ -30,23 +28,33 @@ int main()
 	using namespace quoridor;
 	using Searcher = MCTS<>;
 
-	int coresCount = 1;   // read for the referee protocol: the search is single-threaded
+	int coresCount = 1;
 	int budgetMS = 100;
 	State state = State::initial();
-	std::vector<uint64_t> seen;       // every position of the game so far, so the search can avoid loops
-	std::unique_ptr<Searcher> mcts;   // kept between moves (tree reuse); always rooted on `state`
+	std::vector<uint64_t> seen;
+	//shared tree + worker pool, kept between moves
+	std::unique_ptr<Searcher> mcts;
 
 	std::cerr << "[BOOT] IA demarree" << std::endl;
 
-	// Searches, plays and prints our move. An illegal move loses the game, so it is checked first.
-	// `turnStart` is when the referee's message arrived: the time already spent (tree update) is taken off the budget.
 	auto play = [&](std::chrono::steady_clock::time_point turnStart)
 		{
+			//The pool of threads is created ONCE here (after "init" gave the number of cores).
 			if (!mcts)
-				mcts = std::make_unique<Searcher>(state);
+				mcts = std::make_unique<Searcher>(state, coresCount);
 
 			const int spentMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - turnStart).count());
-			Move aiMove = mcts->SearchForTime(std::max(1, budgetMS - spentMs), -1, &seen);
+			const int remainingMs = std::max(1, budgetMS - spentMs);
+
+			const uint64_t before = mcts->Iterations();
+			const auto searchStart = std::chrono::steady_clock::now();
+			Move aiMove = mcts->SearchForTime(remainingMs, 5, &seen);
+			const double searchSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - searchStart).count();
+			const uint64_t iterations = mcts->Iterations() - before;
+
+			std::cerr << "[SEARCH] threads=" << mcts->Workers() << " iterations=" << iterations
+				<< " iterations/s=" << static_cast<uint64_t>(iterations / std::max(0.001, searchSeconds))
+				<< " nodes=" << mcts->NodeCount() << std::endl;
 			if (!state.legal(aiMove))
 			{
 				Move pawn[5];
@@ -58,11 +66,11 @@ int main()
 			state.apply(aiMove);
 			seen.push_back(state.m_key);
 
-			const std::string out = moveToString(FlipY(aiMove));   // referee coordinates
+			const std::string out = moveToString(FlipY(aiMove));
 			std::cerr << "[OUT] " << out << std::endl;
 			std::cout << out << std::endl;
 
-			mcts->Advance(aiMove);   // after the answer: the tree update is not on the referee's clock
+			mcts->Advance(aiMove);
 		};
 
 	std::string line;
@@ -81,7 +89,7 @@ int main()
 		{
 			stream >> coresCount >> budgetMS;
 			state = State::initial();
-			mcts.reset();
+			mcts.reset();   //joins the old pool; the new one is built with the right thread count
 			seen.assign(1, state.m_key);
 			std::cerr << "[INIT] cores=" << coresCount << " budgetMS=" << budgetMS << std::endl;
 		}

@@ -28,6 +28,7 @@
 #include <string>
 #include <sstream>
 #include <array>
+#include <bit>
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -40,6 +41,7 @@ namespace quoridor
 
     constexpr Move H_BASE = 81;    ///< First value of the horizontal wall moves.
     constexpr Move V_BASE = 145;   ///< First value of the vertical wall moves.
+	constexpr Move NO_MOVE = 255;  ///< Special value meaning "no move".
 
     /// Change of cell index when stepping in each direction, indexed by #Dir (N, S, W, E).
     constexpr int DELTA[4] = { -9, 9, -1, 1 };
